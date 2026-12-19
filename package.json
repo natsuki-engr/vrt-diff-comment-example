@@ -1,0 +1,8 @@
+{
+  "name": "vrt-diff-comment-example",
+  "private": true,
+  "description": "スナップショット画像の変更を、before / after / diff つきでPRにコメントするワークフローのサンプル",
+  "devDependencies": {
+    "reg-cli": "0.19.0-rc3"
+  }
+}

@@ -1,0 +1,91 @@
+name: VRT Diff Comment
+
+# スナップショット画像（Vitest / Playwright）の変更を、before/after の画像つきでPRにコメントする。
+# 全件のレポート（差分画像つき）は、PRの Artifacts タブ（PR artifacts、public preview）に、50件ごとのページで公開する。
+# 差分画像は、artifact に添付（gh pr-artifact publish --attach）して、そのURLをコメントとレポートで使う。
+# PRをクローズしても、artifact は残す（マージされたPRの記録として）。
+on:
+  pull_request:
+    # edited は base ブランチの変更時だけ同期する（タイトルや本文の編集では動かさない）
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+concurrency:
+  # タイトルや本文だけの編集（同期しない edited）は別グループにして、実行中の同期をキャンセルしない
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && !github.event.changes.base && 'noop' || 'sync' }}
+  cancel-in-progress: true
+
+permissions:
+  # contents: write - 差分画像を artifact に添付する（gh pr-artifact publish --attach）ために必要。read だと「attaching files requires write access」で失敗する
+  contents: write
+  # pull-requests: write - PRコメントの作成・更新に必要
+  pull-requests: write
+
+jobs:
+  sync:
+    # forkとDependabotのPRは書き込み権限がないため対象外。ドラフトは除外する
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    # 差分画像の添付は1枚あたり約1秒（全件で数百枚なら数分）かかる
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # 既定の merge commit ではなくPRのheadを対象にする（ベースと同じ内容に変えた画像も差分に出すため）
+          ref: ${{ github.event.pull_request.head.sha }}
+          # merge-base を求めるため履歴が必要。画像（blob）は git show で必要なものだけ取得する
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts
+            resources
+            playwright
+            package.json
+            package-lock.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+
+      # 差分画像（reg-cli）が要るのは、画像の変更（modified）があるときだけ。ほとんどのPRでは依存のインストールを省く
+      - name: Check if diff images are needed
+        id: needs-diff
+        run: node .github/scripts/vrt-diff-comment/run.ts needs-diff
+        env:
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+
+      # setup-node の cache: 'npm' は、インストールを飛ばした実行でも空のキャッシュを保存しかねないため、条件付きで actions/cache を使う
+      - name: Cache npm dependencies
+        if: steps.needs-diff.outputs.needs_diff == 'true'
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      - name: Install npm dependencies
+        if: steps.needs-diff.outputs.needs_diff == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # PR artifacts は gh の拡張（preview）。仕様変更で壊れないよう、確認したバージョンに固定する
+      - name: Install gh-pr-artifact
+        run: gh extension install github/gh-pr-artifact --pin v0.5.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Comment changed snapshots
+        run: node .github/scripts/vrt-diff-comment/run.ts sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
