@@ -10,7 +10,8 @@ export const KIND_LABEL: Record<ChangeKind, string> = {
   deleted: '削除',
 }
 
-const escapeHtml = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;')
+/** HTMLとMarkdownの特殊文字をエスケープする。`__screenshots__` の `__` が太字になったり、表の `|` が列の区切りになったりしないようにする */
+const escapeHtml = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;').replaceAll('_', '&#95;').replaceAll('*', '&#42;')
 
 const hasImage = (entry: ReportEntry, side: Side): boolean => {
   if (side === 'diff') {
